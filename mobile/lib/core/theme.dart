@@ -58,10 +58,21 @@ ThemeData buildTheme() {
         side: const BorderSide(color: AppColors.border),
         textStyle: buttonText,
       ),
+
+    ),
+    appBarTheme: const AppBarTheme(
+      backgroundColor: Colors.white,
+      foregroundColor: AppColors.text,
+      elevation: 0,
+      scrolledUnderElevation: 0,
+      surfaceTintColor: Colors.transparent,
+      titleTextStyle: TextStyle(
+          color: AppColors.text, fontSize: 18, fontWeight: FontWeight.w700),
     ),
     navigationBarTheme: const NavigationBarThemeData(
       backgroundColor: Colors.white,
       indicatorColor: Color(0xFFCCFBF1),
     ),
   );
+
 }

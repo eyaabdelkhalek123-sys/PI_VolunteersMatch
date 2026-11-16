@@ -9,11 +9,10 @@ from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework_simplejwt.views import TokenObtainPairView
-
 from .models import User
 from .serializers import (CustomTokenSerializer, RegisterSerializer,
-                          UserSerializer)
-
+                          UserSerializer, ContactSerializer,
+                          PublicAssociationSerializer)
 
 class RegisterView(generics.CreateAPIView):
     serializer_class = RegisterSerializer
@@ -72,3 +71,31 @@ class ResetPasswordView(APIView):
         user.set_password(request.data["new_password"])
         user.save()
         return Response({"detail": "Mot de passe modifié."})
+
+class AssociationListView(generics.ListAPIView):
+    serializer_class = PublicAssociationSerializer
+    permission_classes = [permissions.AllowAny]
+    queryset = User.objects.filter(role="association", is_approved=True,
+                                   is_active=True)
+
+
+class AssociationDetailView(generics.RetrieveAPIView):
+    serializer_class = PublicAssociationSerializer
+    permission_classes = [permissions.AllowAny]
+    queryset = User.objects.filter(role="association", is_approved=True,
+                                   is_active=True)
+
+
+class ContactView(generics.CreateAPIView):
+    serializer_class = ContactSerializer
+    permission_classes = [permissions.AllowAny]
+
+    def perform_create(self, serializer):
+        msg = serializer.save()
+        admins = list(User.objects.filter(role="admin", is_active=True)
+                      .values_list("email", flat=True))
+        if admins:
+            send_mail(
+                f"Nouveau message de {msg.first_name} {msg.last_name}",
+                f"De : {msg.email}\n\n{msg.message}",
+                None, admins, fail_silently=True)   

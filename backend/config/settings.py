@@ -40,7 +40,10 @@ INSTALLED_APPS = [
     "rest_framework",
     "corsheaders",
     "accounts",
+    "events",
 ]
+
+TIME_ZONE = "Africa/Tunis"
 
 MIDDLEWARE = [
     "corsheaders.middleware.CorsMiddleware",

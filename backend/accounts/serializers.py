@@ -55,3 +55,26 @@ class CustomTokenSerializer(TokenObtainPairSerializer):
         data = super().validate(attrs)
         data["user"] = UserSerializer(self.user, context=self.context).data
         return data
+
+from .models import ContactMessage
+
+
+class PublicAssociationSerializer(serializers.ModelSerializer):
+    name = serializers.CharField(source="display_name", read_only=True)
+
+    class Meta:
+        model = User
+        # Pas d'e-mail ni de téléphone : données personnelles
+        fields = ["id", "name", "city", "description", "website", "domains"]
+
+
+class ContactSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = ContactMessage
+        fields = ["first_name", "last_name", "email", "message"]
+
+    def validate_message(self, value):
+        if len(value.strip()) < 10:
+            raise serializers.ValidationError("Message trop court (10 caractères minimum).")
+        return value
+
