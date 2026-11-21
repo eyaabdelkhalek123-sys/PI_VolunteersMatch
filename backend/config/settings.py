@@ -41,9 +41,11 @@ INSTALLED_APPS = [
     "corsheaders",
     "accounts",
     "events",
+    "participations",
+    "notifications",
+    "reviews",
+    "adminpanel",
 ]
-
-TIME_ZONE = "Africa/Tunis"
 
 MIDDLEWARE = [
     "corsheaders.middleware.CorsMiddleware",
@@ -121,7 +123,7 @@ MEDIA_ROOT = BASE_DIR / "media"
 
 LANGUAGE_CODE = 'en-us'
 
-TIME_ZONE = 'UTC'
+TIME_ZONE = 'Africa/Tunis'
 
 USE_I18N = True
 
@@ -139,3 +141,17 @@ STATIC_URL = 'static/'
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 CORS_ALLOW_ALL_ORIGINS = True
 ALLOWED_HOSTS = ["*"]
+
+# --- E-mails -----------------------------------------------------------
+# En développement, les e-mails s'affichent dans le terminal de Django.
+# Pour de vrais envois : remplacer par smtp.EmailBackend + EMAIL_HOST, etc.
+EMAIL_BACKEND = "django.core.mail.backends.console.EmailBackend"
+DEFAULT_FROM_EMAIL = "VolunteersMatch <no-reply@volunteersmatch.local>"
+
+# Durée de validité des liens de téléchargement signés (secondes)
+DOWNLOAD_LINK_MAX_AGE = 600
+
+# Tests plus rapides (hash de mot de passe léger, uniquement pour les tests)
+import sys  # noqa: E402
+if "test" in sys.argv:
+    PASSWORD_HASHERS = ["django.contrib.auth.hashers.MD5PasswordHasher"]

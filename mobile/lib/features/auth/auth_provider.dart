@@ -1,3 +1,4 @@
+import 'dart:typed_data';
 import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/api_service.dart';
@@ -75,6 +76,40 @@ class AuthNotifier extends Notifier<AuthState> {
     try {
       final res = await _api.dio.patch('/users/me/', data: data);
       state = AuthState(AuthStatus.signedIn, AppUser.fromJson(res.data));
+    } on DioException catch (e) {
+      throw ApiException(parseError(e));
+    }
+  }
+
+  /// Envoie une nouvelle photo de profil (ou logo d'association).
+  Future<void> uploadPhoto(Uint8List bytes, String filename) async {
+    try {
+      final form = FormData.fromMap({
+        'photo': MultipartFile.fromBytes(bytes, filename: filename),
+      });
+      final res = await _api.dio.patch('/users/me/', data: form);
+      state = AuthState(AuthStatus.signedIn, AppUser.fromJson(res.data));
+    } on DioException catch (e) {
+      throw ApiException(parseError(e));
+    }
+  }
+
+  Future<void> removePhoto() async {
+    try {
+      final res = await _api.dio
+          .patch('/users/me/', data: {'remove_photo': true});
+      state = AuthState(AuthStatus.signedIn, AppUser.fromJson(res.data));
+    } on DioException catch (e) {
+      throw ApiException(parseError(e));
+    }
+  }
+
+  Future<void> changePassword(String oldPassword, String newPassword) async {
+    try {
+      await _api.dio.post('/users/me/password/', data: {
+        'old_password': oldPassword,
+        'new_password': newPassword,
+      });
     } on DioException catch (e) {
       throw ApiException(parseError(e));
     }

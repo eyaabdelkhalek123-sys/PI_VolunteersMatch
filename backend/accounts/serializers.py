@@ -1,5 +1,6 @@
 from django.contrib.auth.password_validation import validate_password
 from rest_framework import serializers
+from rest_framework.exceptions import AuthenticationFailed, PermissionDenied
 from rest_framework_simplejwt.serializers import TokenObtainPairSerializer
 from .models import User
 
@@ -46,13 +47,49 @@ class UserSerializer(serializers.ModelSerializer):
             "id", "email", "first_name", "last_name", "role", "phone", "city",
             "photo", "description", "website", "is_approved",
             "birth_date", "skills", "organization_name", "address",
-            "registration_number", "domains",
+            "registration_number", "domains", "rejection_reason",
+            "rating_avg", "rating_count", "total_hours",
         ]
-        read_only_fields = ["id", "email", "role", "is_approved"]
+        read_only_fields = ["id", "email", "role", "is_approved",
+                            "rejection_reason"]
+
+    rating_avg = serializers.SerializerMethodField()
+    rating_count = serializers.SerializerMethodField()
+    total_hours = serializers.SerializerMethodField()
+
+    def get_rating_avg(self, obj):
+        from reviews.utils import rating_summary
+        return rating_summary(obj)["avg"]
+
+    def get_rating_count(self, obj):
+        from reviews.utils import rating_summary
+        return rating_summary(obj)["count"]
+
+    def get_total_hours(self, obj):
+        # Heures de bénévolat validées (présences confirmées) : bénévoles
+        if obj.role != User.Role.PARTICIPANT:
+            return 0
+        from participations.utils import total_hours
+        return total_hours(obj)
+
+
 class CustomTokenSerializer(TokenObtainPairSerializer):
-    """Renvoie aussi l'utilisateur (rôle) pour la redirection côté Flutter."""
+    """Renvoie aussi l'utilisateur (rôle) pour la redirection côté Flutter.
+
+    Un compte bloqué par l'administrateur reçoit un message clair (403)
+    au lieu du message générique « identifiants incorrects ».
+    """
     def validate(self, attrs):
-        data = super().validate(attrs)
+        try:
+            data = super().validate(attrs)
+        except AuthenticationFailed:
+            email = (attrs.get("email") or "").strip()
+            u = User.objects.filter(email__iexact=email).first()
+            if (u and not u.is_active
+                    and u.check_password(attrs.get("password", ""))):
+                raise PermissionDenied(
+                    "Ce compte a été bloqué par l'administrateur.")
+            raise
         data["user"] = UserSerializer(self.user, context=self.context).data
         return data
 
@@ -60,12 +97,23 @@ from .models import ContactMessage
 
 
 class PublicAssociationSerializer(serializers.ModelSerializer):
-    name = serializers.CharField(source="display_name", read_only=True)
+    name = serializers.CharField(source="public_name", read_only=True)
+    rating_avg = serializers.SerializerMethodField()
+    rating_count = serializers.SerializerMethodField()
 
     class Meta:
         model = User
         # Pas d'e-mail ni de téléphone : données personnelles
-        fields = ["id", "name", "city", "description", "website", "domains"]
+        fields = ["id", "name", "city", "description", "website", "domains",
+                  "photo", "rating_avg", "rating_count"]
+
+    def get_rating_avg(self, obj):
+        from reviews.utils import rating_summary
+        return rating_summary(obj)["avg"]
+
+    def get_rating_count(self, obj):
+        from reviews.utils import rating_summary
+        return rating_summary(obj)["count"]
 
 
 class ContactSerializer(serializers.ModelSerializer):

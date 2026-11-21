@@ -27,80 +27,6 @@ const headerGradient = LinearGradient(
   end: Alignment.bottomRight,
   colors: [AppColors.primaryDark, AppColors.primary],
 );
-class AppUser {
-  final int id;
-  final String email, firstName, lastName, role;
-  final String phone, city, description, website;
-  final String birthDate, skills, organizationName, address;
-  final String registrationNumber, domains;
-  final bool isApproved;
-
-  const AppUser({
-    required this.id,
-    required this.email,
-    required this.firstName,
-    required this.lastName,
-    required this.role,
-    required this.phone,
-    required this.city,
-    required this.description,
-    required this.website,
-    required this.birthDate,
-    required this.skills,
-    required this.organizationName,
-    required this.address,
-    required this.registrationNumber,
-    required this.domains,
-    required this.isApproved,
-  });
-
-  factory AppUser.fromJson(dynamic j) => AppUser(
-    id: j['id'],
-    email: j['email'] ?? '',
-    firstName: j['first_name'] ?? '',
-    lastName: j['last_name'] ?? '',
-    role: j['role'] ?? 'participant',
-    phone: j['phone'] ?? '',
-    city: j['city'] ?? '',
-    description: j['description'] ?? '',
-    website: j['website'] ?? '',
-    birthDate: j['birth_date'] ?? '',
-    skills: j['skills'] ?? '',
-    organizationName: j['organization_name'] ?? '',
-    address: j['address'] ?? '',
-    registrationNumber: j['registration_number'] ?? '',
-    domains: j['domains'] ?? '',
-    isApproved: j['is_approved'] ?? true,
-  );
-
-  bool get isAssociation => role == 'association';
-  bool get isAdmin => role == 'admin';
-
-  String get fullName {
-    final n = '$firstName $lastName'.trim();
-    return n.isEmpty ? email : n;
-  }
-
-  /// Nom affiché : le nom de l'association, sinon le nom de la personne.
-  String get displayName =>
-      (isAssociation && organizationName.isNotEmpty) ? organizationName : fullName;
-
-  String get initials {
-    final src = displayName.trim();
-    if (src.isEmpty) return '?';
-    final parts = src.split(RegExp(r'\s+'));
-    final s = parts.length > 1
-        ? '${parts[0][0]}${parts[1][0]}'
-        : parts[0][0];
-    return s.toUpperCase();
-  }
-
-  String get roleLabel => switch (role) {
-    'association' => 'Association',
-    'admin' => 'Administrateur',
-    _ => 'Bénévole',
-  };
-}
 class Validators {
   static String? required(String? v, [String label = 'Ce champ']) =>
       (v == null || v.trim().isEmpty) ? '$label est obligatoire' : null;
@@ -454,6 +380,50 @@ class PrimaryButton extends StatelessWidget {
   }
 }
 
+/// Avatar d'une personne : photo si elle existe, sinon ses initiales.
+class PersonAvatar extends StatelessWidget {
+  const PersonAvatar({
+    super.key,
+    required this.name,
+    this.photoUrl = '',
+    this.radius = 28,
+    this.onDark = false,
+  });
+
+  final String name, photoUrl;
+  final double radius;
+  final bool onDark;
+
+  String get _initials {
+    final parts =
+    name.trim().split(RegExp(r'\s+')).where((p) => p.isNotEmpty).toList();
+    if (parts.isEmpty) return '?';
+    final s = parts.length > 1 ? '${parts[0][0]}${parts[1][0]}' : parts[0][0];
+    return s.toUpperCase();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final hasPhoto = photoUrl.isNotEmpty;
+    return CircleAvatar(
+      radius: radius,
+      backgroundColor:
+      onDark ? const Color(0x33FFFFFF) : const Color(0xFFCCFBF1),
+      backgroundImage: hasPhoto ? NetworkImage(photoUrl) : null,
+      child: hasPhoto
+          ? null
+          : Text(
+        _initials,
+        style: TextStyle(
+          fontSize: radius * .7,
+          fontWeight: FontWeight.w700,
+          color: onDark ? Colors.white : AppColors.primaryDark,
+        ),
+      ),
+    );
+  }
+}
+
 class UserAvatar extends StatelessWidget {
   const UserAvatar(
       {super.key, required this.user, this.radius = 28, this.onDark = false});
@@ -463,21 +433,12 @@ class UserAvatar extends StatelessWidget {
   final bool onDark;
 
   @override
-  Widget build(BuildContext context) {
-    return CircleAvatar(
-      radius: radius,
-      backgroundColor:
-      onDark ? const Color(0x33FFFFFF) : const Color(0xFFCCFBF1),
-      child: Text(
-        user.initials,
-        style: TextStyle(
-          fontSize: radius * .7,
-          fontWeight: FontWeight.w700,
-          color: onDark ? Colors.white : AppColors.primaryDark,
-        ),
-      ),
-    );
-  }
+  Widget build(BuildContext context) => PersonAvatar(
+    name: user.displayName,
+    photoUrl: user.photoUrl,
+    radius: radius,
+    onDark: onDark,
+  );
 }
 
 class StatCard extends StatelessWidget {

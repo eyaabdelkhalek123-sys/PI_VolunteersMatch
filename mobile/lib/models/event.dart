@@ -15,6 +15,12 @@ class EventItem {
   final DateTime start, end;
   final double durationHours;
 
+  /// Inscription du bénévole connecté (null s'il n'est pas inscrit).
+  final int? myRegistrationId;
+  final String? myRegistrationStatus;
+  final String? myRegistrationReason;
+  final int? myWaitlistRank;
+
   const EventItem({
     required this.id,
     required this.category,
@@ -33,6 +39,10 @@ class EventItem {
     required this.start,
     required this.end,
     required this.durationHours,
+    this.myRegistrationId,
+    this.myRegistrationStatus,
+    this.myRegistrationReason,
+    this.myWaitlistRank,
   });
 
   factory EventItem.fromJson(dynamic j) => EventItem(
@@ -53,6 +63,10 @@ class EventItem {
     start: DateTime.parse(j['start']).toLocal(),
     end: DateTime.parse(j['end']).toLocal(),
     durationHours: (j['duration_hours'] as num).toDouble(),
+    myRegistrationId: j['my_registration']?['id'],
+    myRegistrationStatus: j['my_registration']?['status'],
+    myRegistrationReason: j['my_registration']?['decision_reason'],
+    myWaitlistRank: j['my_registration']?['waitlist_rank'],
   );
 
   bool get cancelled => status == 'cancelled';

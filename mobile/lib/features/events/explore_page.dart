@@ -8,6 +8,7 @@ import '../../core/layout.dart';
 import '../../core/theme.dart';
 import '../../core/widgets.dart';
 import '../auth/auth_provider.dart';
+import '../notifications/notification_bell.dart';
 import 'event_card.dart';
 import 'events_provider.dart';
 
@@ -108,9 +109,15 @@ class _ExplorePageState extends ConsumerState<ExplorePage> {
         ]
             : [
           IconButton(
-            tooltip: 'Se déconnecter',
-            onPressed: () => ref.read(authProvider.notifier).logout(),
-            icon: const Icon(Icons.logout_rounded),
+            tooltip: 'Mes inscriptions',
+            onPressed: () => context.push('/my-registrations'),
+            icon: const Icon(Icons.event_available_rounded),
+          ),
+          const NotificationBell(),
+          IconButton(
+            tooltip: 'Mon profil',
+            onPressed: () => context.push('/profile'),
+            icon: const Icon(Icons.account_circle_outlined),
           ),
         ],
       ),

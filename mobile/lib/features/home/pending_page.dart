@@ -5,6 +5,7 @@ import '../../core/theme.dart';
 import '../../core/widgets.dart';
 import '../auth/auth_provider.dart';
 
+/// Association : compte en attente de validation, ou demande refusée.
 class PendingPage extends ConsumerStatefulWidget {
   const PendingPage({super.key});
 
@@ -34,6 +35,7 @@ class _PendingPageState extends ConsumerState<PendingPage> {
   Widget build(BuildContext context) {
     final user = ref.watch(authProvider).user;
     if (user == null) return const SizedBox.shrink();
+    final rejected = user.isRejected;
 
     return Scaffold(
       body: SafeArea(
@@ -48,19 +50,32 @@ class _PendingPageState extends ConsumerState<PendingPage> {
                   Container(
                     width: 96,
                     height: 96,
-                    decoration: const BoxDecoration(
-                        color: Color(0xFFFEF3C7), shape: BoxShape.circle),
-                    child: const Icon(Icons.hourglass_top_rounded,
-                        size: 46, color: AppColors.accent),
+                    decoration: BoxDecoration(
+                        color: rejected
+                            ? const Color(0xFFFEF2F2)
+                            : const Color(0xFFFEF3C7),
+                        shape: BoxShape.circle),
+                    child: Icon(
+                        rejected
+                            ? Icons.cancel_outlined
+                            : Icons.hourglass_top_rounded,
+                        size: 46,
+                        color: rejected ? AppColors.danger : AppColors.accent),
                   ),
                   const SizedBox(height: 28),
-                  const Text('Compte en attente de validation',
+                  Text(
+                      rejected
+                          ? 'Demande refusée'
+                          : 'Compte en attente de validation',
                       textAlign: TextAlign.center,
-                      style:
-                      TextStyle(fontSize: 22, fontWeight: FontWeight.w800)),
+                      style: const TextStyle(
+                          fontSize: 22, fontWeight: FontWeight.w800)),
                   const SizedBox(height: 12),
                   Text(
-                    "Merci ${user.firstName}. L'administrateur examine la demande de ${user.email}. "
+                    rejected
+                        ? "L'administrateur a refusé la demande de ${user.email}.\n\n"
+                        "Motif : ${user.rejectionReason}"
+                        : "Merci ${user.firstName}. L'administrateur examine la demande de ${user.email}. "
                         "Vous serez informé dès que votre association sera approuvée.",
                     textAlign: TextAlign.center,
                     style: const TextStyle(color: AppColors.muted, height: 1.5),

@@ -4,7 +4,9 @@ from django.core.mail import send_mail
 from django.core.exceptions import ValidationError
 from django.utils.encoding import force_bytes, force_str
 from django.utils.http import urlsafe_base64_decode, urlsafe_base64_encode
+from django.shortcuts import get_object_or_404
 from rest_framework import generics, permissions, status
+from rest_framework.exceptions import NotAuthenticated
 from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -31,6 +33,87 @@ class MeView(generics.RetrieveUpdateAPIView):
     def get_object(self):
         return self.request.user
 
+    def perform_update(self, serializer):
+        user = serializer.save()
+        # « Supprimer ma photo » : le client envoie remove_photo=true
+        flag = str(self.request.data.get("remove_photo", "")).lower()
+        if flag in ("1", "true") and user.photo:
+            user.photo.delete(save=False)
+            user.photo = None
+            user.save(update_fields=["photo"])
+
+
+class ChangePasswordView(APIView):
+    """POST /api/users/me/password/ {old_password, new_password}."""
+    permission_classes = [permissions.IsAuthenticated]
+
+    def post(self, request):
+        user = request.user
+        old = request.data.get("old_password", "")
+        new = request.data.get("new_password", "")
+        if not user.check_password(old):
+            return Response(
+                {"detail": "Mot de passe actuel incorrect."}, status=400)
+        try:
+            validate_password(new, user)
+        except ValidationError as e:
+            return Response({"detail": " ".join(e.messages)}, status=400)
+        user.set_password(new)
+        user.save()
+        return Response({"detail": "Mot de passe modifié."})
+
+
+class PublicProfileView(APIView):
+    """GET /api/profiles/<id>/ : profil public (bénévole ou association).
+
+    Pas d'e-mail ni de téléphone. Avec la note moyenne et les avis reçus.
+    Le profil d'un bénévole n'est visible que par les utilisateurs connectés
+    concernés (lui-même, une association ou l'administrateur).
+    """
+    permission_classes = [permissions.AllowAny]
+
+    def get(self, request, pk):
+        from participations.utils import total_hours
+        from reviews.models import Review
+        from reviews.serializers import ReviewSerializer
+        from reviews.utils import rating_summary
+
+        user = get_object_or_404(
+            User, pk=pk, is_active=True,
+            role__in=[User.Role.PARTICIPANT, User.Role.ASSOCIATION])
+        if user.role == User.Role.ASSOCIATION and not user.is_approved:
+            return Response({"detail": "Profil introuvable."}, status=404)
+        if user.role == User.Role.PARTICIPANT:
+            me = request.user
+            if not (me and me.is_authenticated):
+                raise NotAuthenticated()
+            if me.id != user.id and me.role not in ("association", "admin"):
+                return Response({"detail": "Accès refusé."}, status=403)
+
+        photo = request.build_absolute_uri(user.photo.url) if user.photo else None
+        reviews = (Review.objects.filter(target=user)
+                   .select_related("author", "event", "target")
+                   .order_by("-created_at"))
+        summary = rating_summary(user)
+        data = {
+            "id": user.id,
+            "role": user.role,
+            "name": user.public_name,
+            "city": user.city,
+            "photo": photo,
+            "rating_avg": summary["avg"],
+            "rating_count": summary["count"],
+            "reviews": ReviewSerializer(
+                reviews, many=True, context={"request": request}).data,
+        }
+        if user.role == User.Role.ASSOCIATION:
+            data.update({"description": user.description,
+                         "website": user.website, "domains": user.domains})
+        else:
+            data.update({"skills": user.skills,
+                         "total_hours": total_hours(user)})
+        return Response(data)
+
 
 class ForgotPasswordView(APIView):
     permission_classes = [permissions.AllowAny]
@@ -43,8 +126,12 @@ class ForgotPasswordView(APIView):
             token = default_token_generator.make_token(user)
             send_mail(
                 "Réinitialisation de votre mot de passe",
-                f"uid : {uid}\ntoken : {token}",
-                None, [email],
+                "Pour choisir un nouveau mot de passe, saisissez ces deux "
+                "codes dans l'application (écran « Mot de passe oublié ») :"
+                f"\n\nuid : {uid}\ntoken : {token}\n\n"
+                "Si vous n'êtes pas à l'origine de cette demande, ignorez "
+                "ce message.",
+                None, [email], fail_silently=True,
             )
         # Même réponse dans tous les cas (on ne révèle pas si l'e-mail existe)
         return Response({"detail": "Si ce compte existe, un e-mail a été envoyé."})

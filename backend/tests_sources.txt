@@ -1,0 +1,795 @@
+
+### accounts\tests_profile.py
+from rest_framework.test import APITestCase
+
+from .models import User
+
+
+class ProfileTests(APITestCase):
+    def setUp(self):
+        self.u = User.objects.create_user(
+            email="u@t.com", password="Passw0rd!x", role="participant",
+            first_name="Amel", last_name="T", city="Tunis")
+
+    def test_edit_profile(self):
+        self.client.force_authenticate(self.u)
+        res = self.client.patch("/api/users/me/", {
+            "first_name": "Amal", "phone": "+21620123456", "city": "Sfax",
+            "skills": "Cuisine"}, format="json")
+        self.assertEqual(res.status_code, 200)
+        self.u.refresh_from_db()
+        self.assertEqual((self.u.first_name, self.u.city), ("Amal", "Sfax"))
+        # le rôle et l'approbation ne sont pas modifiables
+        self.client.patch("/api/users/me/", {"role": "admin",
+                                             "is_approved": False}, format="json")
+        self.u.refresh_from_db()
+        self.assertEqual(self.u.role, "participant")
+
+    def test_change_password(self):
+        self.client.force_authenticate(self.u)
+        bad = self.client.post("/api/users/me/password/", {
+            "old_password": "faux", "new_password": "NouveauPass12!"}, format="json")
+        self.assertEqual(bad.status_code, 400)
+        weak = self.client.post("/api/users/me/password/", {
+            "old_password": "Passw0rd!x", "new_password": "123"}, format="json")
+        self.assertEqual(weak.status_code, 400)
+        ok = self.client.post("/api/users/me/password/", {
+            "old_password": "Passw0rd!x", "new_password": "NouveauPass12!"},
+            format="json")
+        self.assertEqual(ok.status_code, 200)
+        self.client.force_authenticate(None)
+        login = self.client.post("/api/auth/login/", {
+            "email": "u@t.com", "password": "NouveauPass12!"}, format="json")
+        self.assertEqual(login.status_code, 200)
+
+    def test_login_returns_profile_fields(self):
+        res = self.client.post("/api/auth/login/", {
+            "email": "u@t.com", "password": "Passw0rd!x"}, format="json")
+        user = res.data["user"]
+        for k in ("rating_avg", "rating_count", "total_hours",
+                  "rejection_reason", "photo"):
+            self.assertIn(k, user)
+
+    def test_forgot_and_reset_password_flow(self):
+        from django.core import mail
+        self.client.post("/api/auth/forgot-password/", {"email": "u@t.com"},
+                         format="json")
+        body = mail.outbox[0].body
+        uid = body.split("uid : ")[1].split("\n")[0].strip()
+        token = body.split("token : ")[1].split("\n")[0].strip()
+        res = self.client.post("/api/auth/reset-password/", {
+            "uid": uid, "token": token, "new_password": "AutreMotDePasse9!"},
+            format="json")
+        self.assertEqual(res.status_code, 200, res.data)
+
+    def test_seed_demo_is_idempotent(self):
+        import io
+        from django.core.management import call_command
+        call_command("seed_demo", stdout=io.StringIO())
+        n = User.objects.count()
+        call_command("seed_demo", stdout=io.StringIO())
+        self.assertEqual(User.objects.count(), n)
+
+
+class BackupTests(APITestCase):
+    def test_backup_command_creates_file(self):
+        import io
+        import shutil
+        import tempfile
+        from pathlib import Path
+        from django.core.management import call_command
+        from django.test import override_settings
+
+        tmp = Path(tempfile.mkdtemp())
+        db = tmp / "src.sqlite3"
+        import sqlite3
+        con = sqlite3.connect(db)
+        con.execute("create table t(x)")
+        con.commit()
+        con.close()
+        cfg = {"default": {"ENGINE": "django.db.backends.sqlite3", "NAME": db}}
+        with override_settings(DATABASES=cfg, BASE_DIR=tmp):
+            call_command("backup_db", stdout=io.StringIO())
+        self.assertEqual(len(list((tmp / "backups").glob("db_*.sqlite3"))), 1)
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+
+### adminpanel\tests.py
+import io
+from datetime import timedelta
+
+from django.core import mail
+from django.utils import timezone
+from openpyxl import load_workbook
+from rest_framework.test import APITestCase
+
+from accounts.models import User
+from events.models import Category, Event
+from notifications.models import Notification
+from participations.models import Registration
+from reviews.models import Review
+
+
+class AdminTests(APITestCase):
+    def setUp(self):
+        self.admin = User.objects.create_user(
+            email="admin@t.com", password="Passw0rd!x", role="admin",
+            first_name="Ad")
+        self.pending = User.objects.create_user(
+            email="new@t.com", password="Passw0rd!x", role="association",
+            organization_name="Nouvelle", city="Tunis", phone="+21620000000")
+        self.vol = User.objects.create_user(
+            email="v@t.com", password="Passw0rd!x", role="participant",
+            first_name="Vol", last_name="Un", city="Tunis")
+        self.client.force_authenticate(self.admin)
+
+    # --- accès
+    def test_admin_only(self):
+        self.client.force_authenticate(self.vol)
+        for url in ("/api/admin/stats/", "/api/admin/users/",
+                    "/api/admin/associations/", "/api/admin/reviews/"):
+            self.assertEqual(self.client.get(url).status_code, 403, url)
+        self.client.force_authenticate(None)
+        self.assertEqual(self.client.get("/api/admin/stats/").status_code, 401)
+
+    # --- associations
+    def test_pending_list_then_approve(self):
+        res = self.client.get("/api/admin/associations/")
+        self.assertEqual([a["id"] for a in res.data], [self.pending.id])
+        mail.outbox = []
+        res = self.client.post(f"/api/admin/associations/{self.pending.id}/approve/")
+        self.assertEqual(res.data["state"], "approved")
+        self.pending.refresh_from_db()
+        self.assertTrue(self.pending.is_approved)
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertEqual(Notification.objects.filter(
+            user=self.pending, kind="account").count(), 1)
+        self.assertEqual(self.client.get("/api/admin/associations/").data, [])
+
+    def test_reject_requires_reason_and_emails(self):
+        url = f"/api/admin/associations/{self.pending.id}/reject/"
+        self.assertEqual(self.client.post(url, {}, format="json").status_code, 400)
+        mail.outbox = []
+        res = self.client.post(url, {"reason": "Dossier incomplet"}, format="json")
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(res.data["state"], "rejected")
+        self.assertIn("Dossier incomplet", mail.outbox[0].body)
+        self.assertEqual(self.client.get("/api/admin/associations/").data, [])
+        rej = self.client.get("/api/admin/associations/?status=rejected").data
+        self.assertEqual(len(rej), 1)
+        # l'association voit le motif dans son profil
+        self.pending.refresh_from_db()
+        self.client.force_authenticate(self.pending)
+        me = self.client.get("/api/users/me/").data
+        self.assertEqual(me["rejection_reason"], "Dossier incomplet")
+        self.assertFalse(me["is_approved"])
+
+    def test_unapproved_association_cannot_publish(self):
+        cat = Category.objects.create(name="C")
+        self.client.force_authenticate(self.pending)
+        start = (timezone.now() + timedelta(days=2)).isoformat()
+        end = (timezone.now() + timedelta(days=2, hours=2)).isoformat()
+        res = self.client.post("/api/events/", {
+            "title": "X", "city": "Tunis", "start": start, "end": end,
+            "capacity": 3, "category": cat.id}, format="json")
+        self.assertEqual(res.status_code, 403)
+
+    # --- utilisateurs
+    def test_search_and_filter_users(self):
+        res = self.client.get("/api/admin/users/?q=vol")
+        self.assertEqual([u["id"] for u in res.data], [self.vol.id])
+        res = self.client.get("/api/admin/users/?role=association")
+        self.assertEqual([u["id"] for u in res.data], [self.pending.id])
+        res = self.client.get("/api/admin/users/?q=nouvelle")
+        self.assertEqual(len(res.data), 1)
+
+    def test_block_prevents_login_with_clear_message(self):
+        res = self.client.post(f"/api/admin/users/{self.vol.id}/block/")
+        self.assertFalse(res.data["is_active"])
+        self.client.force_authenticate(None)
+        login = self.client.post("/api/auth/login/", {
+            "email": "v@t.com", "password": "Passw0rd!x"}, format="json")
+        self.assertEqual(login.status_code, 403)
+        self.assertIn("bloqué", login.data["detail"])
+        wrong = self.client.post("/api/auth/login/", {
+            "email": "v@t.com", "password": "mauvais"}, format="json")
+        self.assertEqual(wrong.status_code, 401)
+        # débloquer
+        self.client.force_authenticate(self.admin)
+        self.client.post(f"/api/admin/users/{self.vol.id}/unblock/")
+        self.client.force_authenticate(None)
+        ok = self.client.post("/api/auth/login/", {
+            "email": "v@t.com", "password": "Passw0rd!x"}, format="json")
+        self.assertEqual(ok.status_code, 200)
+
+    def test_blocked_user_token_stops_working(self):
+        token = self.client.post("/api/auth/login/", {
+            "email": "v@t.com", "password": "Passw0rd!x"}, format="json"
+            ).data["access"]
+        self.client.force_authenticate(self.admin)
+        self.client.post(f"/api/admin/users/{self.vol.id}/block/")
+        self.client.force_authenticate(None)
+        res = self.client.get("/api/users/me/",
+                              HTTP_AUTHORIZATION=f"Bearer {token}")
+        self.assertEqual(res.status_code, 401)
+
+    def test_edit_and_delete_user_and_self_protection(self):
+        res = self.client.patch(f"/api/admin/users/{self.vol.id}/",
+                                {"city": "Sfax", "first_name": "Neo"},
+                                format="json")
+        self.assertEqual(res.data["city"], "Sfax")
+        self.assertEqual(self.client.post(
+            f"/api/admin/users/{self.admin.id}/block/").status_code, 400)
+        self.assertEqual(self.client.delete(
+            f"/api/admin/users/{self.admin.id}/").status_code, 400)
+        self.assertEqual(self.client.delete(
+            f"/api/admin/users/{self.vol.id}/").status_code, 204)
+        self.assertFalse(User.objects.filter(pk=self.vol.id).exists())
+
+    # --- avis
+    def _review(self, reported=False):
+        asso = self.pending
+        asso.is_approved = True
+        asso.save()
+        cat = Category.objects.create(name="C2")
+        start = timezone.now() - timedelta(days=1)
+        ev = Event.objects.create(
+            association=asso, category=cat, title="E", city="Tunis",
+            start=start, end=start + timedelta(hours=1), capacity=2)
+        return Review.objects.create(
+            event=ev, author=self.vol, target=asso, rating=1,
+            comment="Nul", reported=reported, report_reason="Insulte")
+
+    def test_moderation(self):
+        r1 = self._review(reported=True)
+        res = self.client.get("/api/admin/reviews/?reported=1")
+        self.assertEqual(len(res.data), 1)
+        self.assertEqual(res.data[0]["report_reason"], "Insulte")
+        self.assertEqual(self.client.post(
+            f"/api/admin/reviews/{r1.id}/dismiss/").status_code, 200)
+        self.assertEqual(
+            len(self.client.get("/api/admin/reviews/?reported=1").data), 0)
+        self.assertEqual(self.client.delete(
+            f"/api/admin/reviews/{r1.id}/").status_code, 204)
+        self.assertEqual(Review.objects.count(), 0)
+
+    # --- stats / exports
+    def _data(self):
+        asso = self.pending
+        asso.is_approved = True
+        asso.save()
+        cat = Category.objects.create(name="Plage")
+        start = timezone.now() - timedelta(days=2)
+        ev = Event.objects.create(
+            association=asso, category=cat, title="Past", city="Tunis",
+            start=start, end=start + timedelta(hours=2), capacity=5)
+        v2 = User.objects.create_user(
+            email="v2@t.com", password="Passw0rd!x", role="participant",
+            city="Tunis")
+        Registration.objects.create(event=ev, user=self.vol, status="confirmed",
+                                    attendance="present", validated_hours=2)
+        Registration.objects.create(event=ev, user=v2, status="confirmed",
+                                    attendance="absent")
+        return ev
+
+    def test_stats(self):
+        self._data()
+        s = self.client.get("/api/admin/stats/").data
+        self.assertEqual(s["participants"], 2)
+        self.assertEqual(s["associations"], 1)
+        self.assertEqual(s["events_total"], 1)
+        self.assertEqual(s["expected_total"], 2)
+        self.assertEqual(s["present_total"], 1)
+        self.assertEqual(s["participation_rate"], 50.0)
+        self.assertEqual(s["total_hours"], 2.0)
+        self.assertEqual(s["events_by_category"][0]["name"], "Plage")
+
+    def test_stats_empty_rate_is_none(self):
+        self.assertIsNone(self.client.get("/api/admin/stats/").data["participation_rate"])
+
+    def _download(self, name, fmt):
+        url = self.client.get(f"/api/admin/exports/{name}/?fmt={fmt}").data["url"]
+        self.client.force_authenticate(None)
+        res = self.client.get(url[url.index("/api/"):])
+        self.client.force_authenticate(self.admin)
+        return res
+
+    def test_csv_and_xlsx_exports(self):
+        self._data()
+        for name in ("users", "events", "registrations"):
+            csv = self._download(name, "csv")
+            self.assertEqual(csv.status_code, 200, name)
+            self.assertIn("attachment", csv["Content-Disposition"])
+        users = self._download("users", "csv").content.decode("utf-8-sig")
+        self.assertIn("v@t.com", users)
+        xl = self._download("registrations", "xlsx")
+        wb = load_workbook(io.BytesIO(xl.content))
+        rows = list(wb.active.iter_rows(values_only=True))
+        self.assertEqual(len(rows), 3)   # en-tête + 2 inscriptions
+
+    def test_export_validation(self):
+        self.assertEqual(self.client.get("/api/admin/exports/secret/").status_code, 400)
+        self.assertEqual(self.client.get(
+            "/api/admin/exports/users/?fmt=pdf").status_code, 400)
+
+    def test_attestations_list_and_admin_certificate(self):
+        self._data()
+        lst = self.client.get("/api/admin/registrations/").data
+        self.assertEqual(len(lst), 1)      # seul le présent
+        link = self.client.get(f"/api/registrations/{lst[0]['id']}/certificate-link/")
+        self.assertEqual(link.status_code, 200)
+
+    def test_send_reminders_endpoint(self):
+        self.assertEqual(self.client.post("/api/admin/reminders/").data["sent"], 0)
+
+
+
+### participations\tests_phase4.py
+"""Tests phases 4 à 6 : présences, historique, attestation, notifications."""
+from datetime import timedelta
+
+from django.core import mail
+from django.utils import timezone
+from rest_framework.test import APITestCase
+
+from accounts.models import User
+from events.models import Category, Event
+from notifications.models import Notification
+from notifications.services import send_event_reminders
+from .models import Registration
+
+
+class Base(APITestCase):
+    def setUp(self):
+        self.cat = Category.objects.create(name="Test")
+        self.asso = User.objects.create_user(
+            email="asso@test.com", password="Passw0rd!x", role="association",
+            city="Tunis", organization_name="Asso Test")
+        self.asso.is_approved = True
+        self.asso.save()
+        self.other_asso = User.objects.create_user(
+            email="asso2@test.com", password="Passw0rd!x", role="association",
+            city="Tunis", organization_name="Autre")
+        self.other_asso.is_approved = True
+        self.other_asso.save()
+        self.vols = [User.objects.create_user(
+            email=f"v{i}@test.com", password="Passw0rd!x", role="participant",
+            first_name=f"Prénom{i}", last_name=f"Nom{i}", city="Tunis")
+            for i in range(3)]
+
+    def event(self, start_delta=timedelta(days=-1), hours=3, capacity=5,
+              auto_confirm=True, title="Mission"):
+        start = timezone.now() + start_delta
+        return Event.objects.create(
+            association=self.asso, category=self.cat, title=title,
+            city="Tunis", start=start, end=start + timedelta(hours=hours),
+            capacity=capacity, auto_confirm=auto_confirm)
+
+    def reg(self, event, user, status="confirmed", **kw):
+        return Registration.objects.create(
+            event=event, user=user, status=status, **kw)
+
+    def as_(self, user):
+        self.client.force_authenticate(user)
+
+
+class AttendanceTests(Base):
+    def test_mark_present_uses_event_duration(self):
+        e = self.event(hours=3)
+        r = self.reg(e, self.vols[0])
+        self.as_(self.asso)
+        res = self.client.post(f"/api/registrations/{r.id}/attendance/",
+                               {"attendance": "present"}, format="json")
+        self.assertEqual(res.status_code, 200, res.data)
+        r.refresh_from_db()
+        self.assertEqual(r.attendance, "present")
+        self.assertEqual(float(r.validated_hours), 3.0)
+        self.assertIsNotNone(r.attendance_marked_at)
+
+    def test_custom_hours_and_limits(self):
+        e = self.event(hours=3)
+        r = self.reg(e, self.vols[0])
+        self.as_(self.asso)
+        ok = self.client.post(f"/api/registrations/{r.id}/attendance/",
+                              {"attendance": "present", "hours": 2.5},
+                              format="json")
+        self.assertEqual(ok.status_code, 200)
+        self.assertEqual(ok.data["validated_hours"], 2.5)
+        too_much = self.client.post(f"/api/registrations/{r.id}/attendance/",
+                                    {"attendance": "present", "hours": 9},
+                                    format="json")
+        self.assertEqual(too_much.status_code, 400)
+        zero = self.client.post(f"/api/registrations/{r.id}/attendance/",
+                                {"attendance": "present", "hours": 0},
+                                format="json")
+        self.assertEqual(zero.status_code, 400)
+
+    def test_absent_gets_zero_hours(self):
+        r = self.reg(self.event(), self.vols[0])
+        self.as_(self.asso)
+        self.client.post(f"/api/registrations/{r.id}/attendance/",
+                         {"attendance": "present"}, format="json")
+        self.client.post(f"/api/registrations/{r.id}/attendance/",
+                         {"attendance": "absent"}, format="json")
+        r.refresh_from_db()
+        self.assertEqual(r.attendance, "absent")
+        self.assertEqual(float(r.validated_hours), 0)
+
+    def test_not_before_event_starts(self):
+        r = self.reg(self.event(start_delta=timedelta(days=2)), self.vols[0])
+        self.as_(self.asso)
+        res = self.client.post(f"/api/registrations/{r.id}/attendance/",
+                               {"attendance": "present"}, format="json")
+        self.assertEqual(res.status_code, 400)
+
+    def test_only_confirmed_and_owner(self):
+        e = self.event()
+        waiting = self.reg(e, self.vols[0], status="waitlist",
+                           waitlist_position=1)
+        confirmed = self.reg(e, self.vols[1])
+        self.as_(self.asso)
+        res = self.client.post(f"/api/registrations/{waiting.id}/attendance/",
+                               {"attendance": "present"}, format="json")
+        self.assertEqual(res.status_code, 400)
+        self.as_(self.other_asso)
+        res = self.client.post(f"/api/registrations/{confirmed.id}/attendance/",
+                               {"attendance": "present"}, format="json")
+        self.assertEqual(res.status_code, 404)
+        self.as_(self.vols[1])
+        res = self.client.post(f"/api/registrations/{confirmed.id}/attendance/",
+                               {"attendance": "present"}, format="json")
+        self.assertEqual(res.status_code, 403)
+
+    def test_invalid_value(self):
+        r = self.reg(self.event(), self.vols[0])
+        self.as_(self.asso)
+        res = self.client.post(f"/api/registrations/{r.id}/attendance/",
+                               {"attendance": "maybe"}, format="json")
+        self.assertEqual(res.status_code, 400)
+
+    def test_present_all(self):
+        e = self.event(hours=2)
+        a = self.reg(e, self.vols[0])
+        b = self.reg(e, self.vols[1], attendance="absent")
+        self.reg(e, self.vols[2], status="waitlist", waitlist_position=1)
+        self.as_(self.asso)
+        res = self.client.post(f"/api/events/{e.id}/attendance/present-all/")
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(res.data["updated"], 1)
+        a.refresh_from_db()
+        b.refresh_from_db()
+        self.assertEqual(a.attendance, "present")
+        self.assertEqual(b.attendance, "absent")   # inchangé
+
+
+class HistoryAndCertificateTests(Base):
+    def test_history_counts_only_present_hours(self):
+        e1 = self.event(start_delta=timedelta(days=-5), hours=3, title="A")
+        e2 = self.event(start_delta=timedelta(days=-4), hours=2, title="B")
+        e3 = self.event(start_delta=timedelta(days=-3), hours=4, title="C")
+        e4 = self.event(start_delta=timedelta(days=3), title="Futur")
+        self.reg(e1, self.vols[0], attendance="present", validated_hours=3)
+        self.reg(e2, self.vols[0], attendance="absent")
+        self.reg(e3, self.vols[0])            # passé, présence non renseignée
+        self.reg(e4, self.vols[0])            # à venir : pas dans l'historique
+        self.as_(self.vols[0])
+        res = self.client.get("/api/registrations/history/")
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(res.data["total_hours"], 3.0)
+        self.assertEqual(res.data["attended_count"], 1)
+        self.assertEqual(len(res.data["results"]), 3)
+
+    def test_history_reserved_to_participants(self):
+        self.as_(self.asso)
+        self.assertEqual(self.client.get("/api/registrations/history/").status_code, 403)
+
+    def test_certificate_flow(self):
+        e = self.event(hours=3)
+        r = self.reg(e, self.vols[0], attendance="present", validated_hours=3)
+        self.as_(self.vols[0])
+        link = self.client.get(f"/api/registrations/{r.id}/certificate-link/")
+        self.assertEqual(link.status_code, 200)
+        url = link.data["url"]
+        self.assertIn("/api/downloads/", url)
+        self.client.force_authenticate(None)
+        pdf = self.client.get(url[url.index("/api/"):])
+        self.assertEqual(pdf.status_code, 200)
+        self.assertEqual(pdf["Content-Type"], "application/pdf")
+        self.assertTrue(pdf.content.startswith(b"%PDF"))
+
+    def test_certificate_needs_presence_and_owner(self):
+        e = self.event()
+        absent = self.reg(e, self.vols[0], attendance="absent")
+        present = self.reg(e, self.vols[1], attendance="present",
+                           validated_hours=3)
+        self.as_(self.vols[0])
+        self.assertEqual(self.client.get(
+            f"/api/registrations/{absent.id}/certificate-link/").status_code, 400)
+        self.assertEqual(self.client.get(
+            f"/api/registrations/{present.id}/certificate-link/").status_code, 403)
+
+    def test_certificate_with_unicode_names_does_not_crash(self):
+        self.vols[0].first_name = "أمل"
+        self.vols[0].last_name = "Trabelsi’s"
+        self.vols[0].save()
+        e = self.event()
+        r = self.reg(e, self.vols[0], attendance="present", validated_hours=3)
+        self.as_(self.vols[0])
+        url = self.client.get(
+            f"/api/registrations/{r.id}/certificate-link/").data["url"]
+        self.client.force_authenticate(None)
+        self.assertEqual(self.client.get(url[url.index("/api/"):]).status_code, 200)
+
+    def test_bad_token(self):
+        self.assertEqual(self.client.get("/api/downloads/abc/").status_code, 403)
+
+
+class NotificationTests(Base):
+    def setUp(self):
+        super().setUp()
+        mail.outbox = []
+
+    def notes(self, user, kind=None):
+        qs = Notification.objects.filter(user=user)
+        return qs.filter(kind=kind) if kind else qs
+
+    def test_register_notifies_participant_and_association(self):
+        e = self.event(start_delta=timedelta(days=2))
+        self.as_(self.vols[0])
+        self.client.post(f"/api/events/{e.id}/register/")
+        self.assertEqual(self.notes(self.vols[0], "confirmed").count(), 1)
+        self.assertEqual(self.notes(self.asso, "new_request").count(), 1)
+        self.assertGreaterEqual(len(mail.outbox), 2)
+
+    def test_accept_reject_promote_notify_participant(self):
+        e = self.event(start_delta=timedelta(days=2), auto_confirm=False,
+                       capacity=1)
+        p = self.reg(e, self.vols[0], status="pending")
+        w = self.reg(e, self.vols[1], status="waitlist", waitlist_position=1)
+        self.as_(self.asso)
+        self.client.post(f"/api/registrations/{p.id}/accept/")
+        self.assertEqual(self.notes(self.vols[0], "confirmed").count(), 1)
+        # place pleine : on libère puis on promeut
+        p.status = "cancelled"
+        p.save()
+        self.client.post(f"/api/registrations/{w.id}/promote/")
+        self.assertEqual(self.notes(self.vols[1], "promoted").count(), 1)
+
+    def test_reject_notifies_with_reason_and_frees_waitlist(self):
+        e = self.event(start_delta=timedelta(days=2), auto_confirm=False,
+                       capacity=1)
+        p = self.reg(e, self.vols[0], status="pending")
+        self.reg(e, self.vols[1], status="waitlist", waitlist_position=1)
+        self.as_(self.asso)
+        self.client.post(f"/api/registrations/{p.id}/reject/",
+                         {"reason": "Profil non adapté"}, format="json")
+        n = self.notes(self.vols[0], "rejected").first()
+        self.assertIn("Profil non adapté", n.message)
+        self.assertEqual(self.notes(self.vols[1], "seat_free").count(), 1)
+
+    def test_cancel_notifies_association_and_first_waiting(self):
+        e = self.event(start_delta=timedelta(days=2), capacity=1)
+        r = self.reg(e, self.vols[0])
+        self.reg(e, self.vols[1], status="waitlist", waitlist_position=1)
+        self.reg(e, self.vols[2], status="waitlist", waitlist_position=2)
+        self.as_(self.vols[0])
+        self.client.post(f"/api/registrations/{r.id}/cancel/")
+        self.assertEqual(self.notes(self.asso, "unregistered").count(), 1)
+        self.assertEqual(self.notes(self.vols[1], "seat_free").count(), 1)
+        self.assertEqual(self.notes(self.vols[2], "seat_free").count(), 0)
+
+    def test_event_cancel_notifies_all_registrants_once(self):
+        e = self.event(start_delta=timedelta(days=2), capacity=1)
+        self.reg(e, self.vols[0])
+        self.reg(e, self.vols[1], status="waitlist", waitlist_position=1)
+        self.reg(e, self.vols[2], status="cancelled")
+        self.as_(self.asso)
+        self.client.post(f"/api/events/{e.id}/cancel/")
+        self.client.post(f"/api/events/{e.id}/cancel/")   # 2e appel : rien
+        self.assertEqual(Notification.objects.filter(
+            kind="event_cancelled").count(), 2)
+        self.assertEqual(self.notes(self.vols[2]).count(), 0)
+
+    def test_event_update_notifies_only_on_important_change(self):
+        e = self.event(start_delta=timedelta(days=2))
+        self.reg(e, self.vols[0])
+        self.as_(self.asso)
+        self.client.patch(f"/api/events/{e.id}/",
+                          {"description": "Nouveau texte"}, format="json")
+        self.assertEqual(Notification.objects.filter(
+            kind="event_changed").count(), 0)
+        self.client.patch(f"/api/events/{e.id}/",
+                          {"city": "Sousse"}, format="json")
+        self.assertEqual(Notification.objects.filter(
+            kind="event_changed").count(), 1)
+
+    def test_capacity_increase_notifies_waitlist(self):
+        e = self.event(start_delta=timedelta(days=2), capacity=1)
+        self.reg(e, self.vols[0])
+        self.reg(e, self.vols[1], status="waitlist", waitlist_position=1)
+        self.as_(self.asso)
+        self.client.patch(f"/api/events/{e.id}/", {"capacity": 2},
+                          format="json")
+        self.assertEqual(self.notes(self.vols[1], "seat_free").count(), 1)
+
+    def test_reminders_day_before_only_once(self):
+        tomorrow = self.event(start_delta=timedelta(days=1), title="Demain")
+        later = self.event(start_delta=timedelta(days=4), title="Plus tard")
+        self.reg(tomorrow, self.vols[0])
+        self.reg(tomorrow, self.vols[1], status="waitlist", waitlist_position=1)
+        self.reg(later, self.vols[0])
+        # fige « maintenant » à midi pour éviter les effets de minuit
+        now = timezone.localtime().replace(hour=12, minute=0)
+        tomorrow.start = now + timedelta(days=1)
+        tomorrow.end = tomorrow.start + timedelta(hours=2)
+        tomorrow.save()
+        self.assertEqual(send_event_reminders(now), 1)
+        self.assertEqual(send_event_reminders(now), 0)
+        self.assertEqual(self.notes(self.vols[0], "reminder").count(), 1)
+        self.assertEqual(self.notes(self.vols[1], "reminder").count(), 0)
+
+    def test_notification_api(self):
+        n = Notification.objects.create(
+            user=self.vols[0], kind="x", title="T", message="M")
+        Notification.objects.create(
+            user=self.vols[1], kind="x", title="T2", message="M2")
+        self.as_(self.vols[0])
+        res = self.client.get("/api/notifications/")
+        self.assertEqual(res.data["unread"], 1)
+        self.assertEqual(len(res.data["results"]), 1)
+        self.assertEqual(
+            self.client.get("/api/notifications/unread-count/").data["unread"], 1)
+        # impossible de lire celle d'un autre
+        other = Notification.objects.get(user=self.vols[1])
+        self.assertEqual(self.client.post(
+            f"/api/notifications/{other.id}/read/").status_code, 404)
+        self.client.post(f"/api/notifications/{n.id}/read/")
+        self.assertEqual(
+            self.client.get("/api/notifications/unread-count/").data["unread"], 0)
+        Notification.objects.create(
+            user=self.vols[0], kind="x", title="T3", message="M3")
+        self.client.post("/api/notifications/read-all/")
+        self.assertEqual(
+            self.client.get("/api/notifications/unread-count/").data["unread"], 0)
+        self.client.force_authenticate(None)
+        self.assertEqual(self.client.get("/api/notifications/").status_code, 401)
+
+
+
+### reviews\tests.py
+from datetime import timedelta
+
+from django.utils import timezone
+from rest_framework.test import APITestCase
+
+from accounts.models import User
+from events.models import Category, Event
+from participations.models import Registration
+from .models import Review
+
+
+class ReviewTests(APITestCase):
+    def setUp(self):
+        cat = Category.objects.create(name="T")
+        self.asso = User.objects.create_user(
+            email="a@t.com", password="Passw0rd!x", role="association",
+            organization_name="Asso", city="Tunis")
+        self.asso.is_approved = True
+        self.asso.save()
+        self.v_present = User.objects.create_user(
+            email="p@t.com", password="Passw0rd!x", role="participant",
+            first_name="Present", last_name="Un", city="Tunis")
+        self.v_absent = User.objects.create_user(
+            email="b@t.com", password="Passw0rd!x", role="participant",
+            first_name="Absent", city="Tunis")
+        self.admin = User.objects.create_user(
+            email="ad@t.com", password="Passw0rd!x", role="admin")
+        start = timezone.now() - timedelta(days=2)
+        self.event = Event.objects.create(
+            association=self.asso, category=cat, title="E", city="Tunis",
+            start=start, end=start + timedelta(hours=2), capacity=5)
+        Registration.objects.create(
+            event=self.event, user=self.v_present, status="confirmed",
+            attendance="present", validated_hours=2)
+        Registration.objects.create(
+            event=self.event, user=self.v_absent, status="confirmed",
+            attendance="absent")
+
+    def post(self, user, target, rating=5, comment="Super", event=None):
+        self.client.force_authenticate(user)
+        return self.client.post("/api/reviews/", {
+            "event": (event or self.event).id, "target": target.id,
+            "rating": rating, "comment": comment}, format="json")
+
+    def test_volunteer_rates_association(self):
+        r = self.post(self.v_present, self.asso, 4)
+        self.assertEqual(r.status_code, 201, r.data)
+        self.assertEqual(r.data["rating"], 4)
+
+    def test_absent_volunteer_cannot_review(self):
+        self.assertEqual(self.post(self.v_absent, self.asso).status_code, 400)
+
+    def test_one_review_per_event(self):
+        self.assertEqual(self.post(self.v_present, self.asso).status_code, 201)
+        self.assertEqual(self.post(self.v_present, self.asso).status_code, 400)
+
+    def test_rating_bounds(self):
+        self.assertEqual(self.post(self.v_present, self.asso, 0).status_code, 400)
+        self.assertEqual(self.post(self.v_present, self.asso, 6).status_code, 400)
+        self.assertEqual(self.post(self.v_present, self.asso, "x").status_code, 400)
+
+    def test_wrong_target(self):
+        self.assertEqual(self.post(self.v_present, self.v_absent).status_code, 400)
+
+    def test_association_rates_present_volunteer_only(self):
+        self.assertEqual(self.post(self.asso, self.v_present, 5).status_code, 201)
+        self.assertEqual(self.post(self.asso, self.v_absent, 5).status_code, 400)
+        self.assertEqual(self.post(self.asso, self.v_present, 5).status_code, 400)
+
+    def test_admin_cannot_review(self):
+        self.assertEqual(self.post(self.admin, self.asso).status_code, 403)
+
+    def test_edit_and_delete_only_by_author(self):
+        rid = self.post(self.v_present, self.asso, 3).data["id"]
+        self.client.force_authenticate(self.asso)
+        self.assertEqual(self.client.patch(
+            f"/api/reviews/{rid}/", {"rating": 1}, format="json").status_code, 404)
+        self.client.force_authenticate(self.v_present)
+        res = self.client.patch(f"/api/reviews/{rid}/",
+                                {"rating": 5, "comment": "Mieux"}, format="json")
+        self.assertEqual(res.data["rating"], 5)
+        self.assertEqual(self.client.delete(f"/api/reviews/{rid}/").status_code, 204)
+        self.assertEqual(Review.objects.count(), 0)
+
+    def test_report_by_target_only(self):
+        rid = self.post(self.v_present, self.asso).data["id"]
+        self.client.force_authenticate(self.v_present)
+        self.assertEqual(self.client.post(
+            f"/api/reviews/{rid}/report/").status_code, 404)
+        self.client.force_authenticate(self.asso)
+        res = self.client.post(f"/api/reviews/{rid}/report/",
+                               {"reason": "Abusif"}, format="json")
+        self.assertEqual(res.status_code, 200)
+        self.assertTrue(Review.objects.get(pk=rid).reported)
+
+    def test_pending_lists(self):
+        self.client.force_authenticate(self.v_present)
+        self.assertEqual(len(self.client.get("/api/reviews/pending/").data), 1)
+        self.post(self.v_present, self.asso)
+        self.client.force_authenticate(self.v_present)
+        self.assertEqual(len(self.client.get("/api/reviews/pending/").data), 0)
+        self.assertEqual(len(self.client.get("/api/reviews/given/").data), 1)
+        self.client.force_authenticate(self.asso)
+        pend = self.client.get("/api/reviews/pending/").data
+        self.assertEqual(len(pend), 1)
+        self.assertEqual(pend[0]["target_id"], self.v_present.id)
+
+    def test_average_on_public_profile_and_me(self):
+        self.post(self.v_present, self.asso, 5)
+        self.client.force_authenticate(self.asso)
+        a = self.client.get(f"/api/profiles/{self.asso.id}/").data
+        self.assertEqual(a["rating_avg"], 5.0)
+        self.assertEqual(a["rating_count"], 1)
+        self.assertEqual(len(a["reviews"]), 1)
+        self.assertNotIn("email", a)
+        me = self.client.get("/api/users/me/").data
+        self.assertEqual(me["rating_avg"], 5.0)
+
+    def test_participant_profile_visibility(self):
+        self.client.force_authenticate(None)
+        self.assertEqual(self.client.get(
+            f"/api/profiles/{self.v_present.id}/").status_code, 401)
+        self.client.force_authenticate(self.v_absent)
+        self.assertEqual(self.client.get(
+            f"/api/profiles/{self.v_present.id}/").status_code, 403)
+        self.client.force_authenticate(self.asso)
+        res = self.client.get(f"/api/profiles/{self.v_present.id}/")
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(res.data["total_hours"], 2.0)
+        self.assertNotIn("email", res.data)
+        self.assertNotIn("phone", res.data)
+        # association visible par les visiteurs
+        self.client.force_authenticate(None)
+        self.assertEqual(self.client.get(
+            f"/api/profiles/{self.asso.id}/").status_code, 200)

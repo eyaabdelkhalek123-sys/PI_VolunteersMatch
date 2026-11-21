@@ -6,6 +6,7 @@ from rest_framework.decorators import action
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 
+from notifications import services as notif
 from .models import Category, Event
 from .permissions import IsAdminRole, IsApprovedAssociation
 from .serializers import CategorySerializer, EventSerializer
@@ -75,7 +76,19 @@ class EventViewSet(viewsets.ModelViewSet):
         if serializer.instance.status == Event.Status.CANCELLED:
             raise serializers.ValidationError(
                 {"detail": "Un événement annulé ne peut plus être modifié."})
-        serializer.save()
+        before = {f: getattr(serializer.instance, f)
+                  for f in ("title", "start", "end", "location", "city",
+                            "capacity")}
+        event = serializer.save()
+        labels = {"title": "titre", "start": "début", "end": "fin",
+                  "location": "lieu", "city": "ville"}
+        changed = [lab for f, lab in labels.items()
+                   if before[f] != getattr(event, f)]
+        if changed:
+            notif.notify_event_changed(event, changed)
+        if event.capacity > before["capacity"]:
+            # Plus de places : le 1er de la liste d'attente est prévenu
+            notif.notify_waitlist_seat_free(event)
 
     @action(detail=False, methods=["get"])
     def mine(self, request):
@@ -87,7 +100,9 @@ class EventViewSet(viewsets.ModelViewSet):
     @action(detail=True, methods=["post"])
     def cancel(self, request, pk=None):
         event = self.get_object()
-        event.status = Event.Status.CANCELLED
-        event.save(update_fields=["status"])
-        # Sprint 3 : prévenir les inscrits par e-mail
+        if event.status != Event.Status.CANCELLED:
+            event.status = Event.Status.CANCELLED
+            event.save(update_fields=["status"])
+            # Prévenir tous les inscrits (confirmés, en attente, liste d'attente)
+            notif.notify_event_cancelled(event)
         return Response(self.get_serializer(event).data)

@@ -3,8 +3,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../../core/api_service.dart';
 import '../../core/layout.dart';
+import '../../core/rating.dart';
 import '../../core/theme.dart';
 import '../../core/widgets.dart';
+import '../reviews/review_widgets.dart';
+import '../reviews/reviews_provider.dart';
 import 'event_card.dart';
 import 'events_provider.dart';
 
@@ -16,6 +19,7 @@ class AssociationProfilePage extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final async = ref.watch(associationProvider(associationId));
     final events = ref.watch(associationEventsProvider(associationId));
+    final reviews = ref.watch(publicProfileProvider(associationId));
 
     return Scaffold(
       appBar: AppBar(title: const Text('Profil de l’association')),
@@ -38,17 +42,8 @@ class AssociationProfilePage extends ConsumerWidget {
                   decoration: cardDecoration(),
                   child: Column(
                     children: [
-                      CircleAvatar(
-                        radius: 38,
-                        backgroundColor: const Color(0xFFCCFBF1),
-                        child: Text(
-                          name.isEmpty ? '?' : name[0].toUpperCase(),
-                          style: const TextStyle(
-                              fontSize: 30,
-                              fontWeight: FontWeight.w800,
-                              color: AppColors.primaryDark),
-                        ),
-                      ),
+                      PersonAvatar(
+                          name: name, photoUrl: line('photo'), radius: 38),
                       const SizedBox(height: 14),
                       Text(name,
                           textAlign: TextAlign.center,
@@ -60,6 +55,11 @@ class AssociationProfilePage extends ConsumerWidget {
                           child: Text(line('city'),
                               style: const TextStyle(color: AppColors.muted)),
                         ),
+                      const SizedBox(height: 10),
+                      RatingSummaryRow(
+                        avg: (a['rating_avg'] as num?)?.toDouble(),
+                        count: (a['rating_count'] as int?) ?? 0,
+                      ),
                       if (line('domains').isNotEmpty)
                         Padding(
                           padding: const EdgeInsets.only(top: 12),
@@ -114,6 +114,16 @@ class AssociationProfilePage extends ConsumerWidget {
                         ),
                     ],
                   ),
+                ),
+                const SizedBox(height: 24),
+                const Text('Avis des bénévoles',
+                    style:
+                    TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
+                const SizedBox(height: 12),
+                reviews.when(
+                  loading: () => const Center(child: CircularProgressIndicator()),
+                  error: (e, _) => ErrorBox(message: parseError(e)),
+                  data: (p) => ReviewList(reviews: p.reviews),
                 ),
               ],
             ),

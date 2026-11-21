@@ -6,7 +6,7 @@ import '../../core/layout.dart';
 import '../../core/theme.dart';
 import '../../core/widgets.dart';
 import '../../models/event.dart';
-import '../auth/auth_provider.dart';
+import '../notifications/notification_bell.dart';
 import '../events/event_card.dart';
 import '../events/events_provider.dart';
 
@@ -52,10 +52,11 @@ class MyEventsPage extends ConsumerWidget {
         appBar: AppBar(
           title: const Text('Mes événements'),
           actions: [
+            const NotificationBell(),
             IconButton(
-              tooltip: 'Se déconnecter',
-              onPressed: () => ref.read(authProvider.notifier).logout(),
-              icon: const Icon(Icons.logout_rounded),
+              tooltip: 'Mon profil',
+              onPressed: () => context.push('/profile'),
+              icon: const Icon(Icons.account_circle_outlined),
             ),
           ],
           bottom: const TabBar(tabs: [
@@ -99,6 +100,34 @@ class _EventList extends ConsumerWidget {
   final List<EventItem> events;
   final bool upcoming;
 
+  Widget? _menu(BuildContext context, WidgetRef ref, EventItem e) {
+    // Un événement annulé n'a plus d'action possible
+    if (e.cancelled) return null;
+    return PopupMenuButton<String>(
+      onSelected: (v) {
+        switch (v) {
+          case 'requests':
+            context.push('/manage/registrations/${e.id}');
+          case 'attendance':
+            context.push('/manage/attendance/${e.id}');
+          case 'edit':
+            context.push('/manage/edit/${e.id}');
+          default:
+            _cancelEvent(context, ref, e);
+        }
+      },
+      itemBuilder: (_) => [
+        const PopupMenuItem(
+            value: 'requests', child: Text('Demandes d’inscription')),
+        const PopupMenuItem(value: 'attendance', child: Text('Présences')),
+        if (upcoming) ...const [
+          PopupMenuItem(value: 'edit', child: Text('Modifier')),
+          PopupMenuItem(value: 'cancel', child: Text('Annuler l’événement')),
+        ],
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     return PageBody(
@@ -128,23 +157,7 @@ class _EventList extends ConsumerWidget {
                 child: EventCard(
                   event: e,
                   onTap: () => context.push('/event/${e.id}'),
-                  trailing: upcoming
-                      ? PopupMenuButton<String>(
-                    onSelected: (v) {
-                      if (v == 'edit') {
-                        context.push('/manage/edit/${e.id}');
-                      } else {
-                        _cancelEvent(context, ref, e);
-                      }
-                    },
-                    itemBuilder: (_) => const [
-                      PopupMenuItem(value: 'edit', child: Text('Modifier')),
-                      PopupMenuItem(
-                          value: 'cancel',
-                          child: Text('Annuler l’événement')),
-                    ],
-                  )
-                      : null,
+                  trailing: _menu(context, ref, e),
                 ),
               ),
           ],

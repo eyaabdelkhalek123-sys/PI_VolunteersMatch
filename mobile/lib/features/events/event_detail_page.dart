@@ -10,6 +10,7 @@ import '../../models/event.dart';
 import '../auth/auth_provider.dart';
 import 'event_card.dart';
 import 'events_provider.dart';
+import '../participant/registration_actions.dart';
 
 class EventDetailPage extends ConsumerWidget {
   const EventDetailPage({super.key, required this.eventId});
@@ -102,11 +103,26 @@ class EventDetailPage extends ConsumerWidget {
                   child: const Text('Se connecter pour participer'),
                 ),
               if (!e.cancelled && user != null && user.role == 'participant')
-                FilledButton(
-                  onPressed: () => showSnack(
-                      context, 'L’inscription sera disponible au prochain sprint.'),
-                  child: Text(e.full ? 'Rejoindre la liste d’attente' : 'S’inscrire'),
+                RegistrationActions(event: e),
+              if (user != null &&
+                  user.isAssociation &&
+                  user.id == e.associationId) ...[
+                OutlinedButton.icon(
+                  onPressed: () =>
+                      context.push('/manage/registrations/${e.id}'),
+                  icon: const Icon(Icons.how_to_reg_rounded),
+                  label: const Text('Gérer les inscriptions'),
                 ),
+                if (!e.cancelled && !e.start.isAfter(DateTime.now())) ...[
+                  const SizedBox(height: 12),
+                  OutlinedButton.icon(
+                    onPressed: () =>
+                        context.push('/manage/attendance/${e.id}'),
+                    icon: const Icon(Icons.fact_check_outlined),
+                    label: const Text('Enregistrer les présences'),
+                  ),
+                ],
+              ],
             ],
           ),
         ),

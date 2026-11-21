@@ -37,6 +37,10 @@ class User(AbstractUser):
     description = models.TextField(blank=True)
     website = models.URLField(blank=True)
     is_approved = models.BooleanField(default=True)
+    # Motif saisi par l'administrateur lors du refus d'une association.
+    # is_approved = False + motif vide  -> en attente
+    # is_approved = False + motif rempli -> refusée
+    rejection_reason = models.CharField(max_length=255, blank=True)
         # Bénévole
     birth_date = models.DateField(null=True, blank=True)
     skills = models.CharField(max_length=255, blank=True)
@@ -63,6 +67,12 @@ class User(AbstractUser):
     @property
     def display_name(self):
         return self.organization_name or self.get_full_name() or self.email
+
+    @property
+    def public_name(self):
+        """Nom affichable aux autres utilisateurs (jamais l'e-mail complet)."""
+        return (self.organization_name or self.get_full_name()
+                or self.email.split("@")[0])
 
 
 class ContactMessage(models.Model):

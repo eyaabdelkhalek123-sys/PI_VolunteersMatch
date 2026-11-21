@@ -66,7 +66,14 @@ class _LoginPageState extends ConsumerState<LoginPage> {
               action: TextInputAction.done,
               onSubmitted: _submit,
             ),
-            const SizedBox(height: 28),
+            Align(
+              alignment: Alignment.centerRight,
+              child: TextButton(
+                onPressed: () => context.go('/forgot-password'),
+                child: const Text('Mot de passe oublié ?'),
+              ),
+            ),
+            const SizedBox(height: 12),
             PrimaryButton(
                 label: 'Se connecter', onPressed: _submit, loading: _loading),
             const SizedBox(height: 20),
