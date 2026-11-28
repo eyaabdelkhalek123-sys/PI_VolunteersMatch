@@ -4,7 +4,7 @@ from rest_framework.exceptions import AuthenticationFailed, PermissionDenied
 from rest_framework_simplejwt.serializers import TokenObtainPairSerializer
 from .models import User
 
-class RegisterSerializer(serializers.ModelSerializer):
+class RegisterSerializer(serializers.ModelSerializer): #inscrit et validation 
     password = serializers.CharField(write_only=True)
 
     class Meta:
@@ -40,7 +40,7 @@ class RegisterSerializer(serializers.ModelSerializer):
         return User.objects.create_user(**validated_data)
 
 
-class UserSerializer(serializers.ModelSerializer):
+class UserSerializer(serializers.ModelSerializer): # affiche infos de user 
     class Meta:
         model = User
         fields = [
@@ -73,7 +73,7 @@ class UserSerializer(serializers.ModelSerializer):
         return total_hours(obj)
 
 
-class CustomTokenSerializer(TokenObtainPairSerializer):
+class CustomTokenSerializer(TokenObtainPairSerializer): # gere et genere les TOKEN
     """Renvoie aussi l'utilisateur (rôle) pour la redirection côté Flutter.
 
     Un compte bloqué par l'administrateur reçoit un message clair (403)
@@ -96,7 +96,7 @@ class CustomTokenSerializer(TokenObtainPairSerializer):
 from .models import ContactMessage
 
 
-class PublicAssociationSerializer(serializers.ModelSerializer):
+class PublicAssociationSerializer(serializers.ModelSerializer): #affichage publics des associations
     name = serializers.CharField(source="public_name", read_only=True)
     rating_avg = serializers.SerializerMethodField()
     rating_count = serializers.SerializerMethodField()
@@ -116,7 +116,7 @@ class PublicAssociationSerializer(serializers.ModelSerializer):
         return rating_summary(obj)["count"]
 
 
-class ContactSerializer(serializers.ModelSerializer):
+class ContactSerializer(serializers.ModelSerializer): #validation message contacts
     class Meta:
         model = ContactMessage
         fields = ["first_name", "last_name", "email", "message"]

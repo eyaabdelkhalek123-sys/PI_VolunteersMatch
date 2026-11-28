@@ -1,9 +1,10 @@
+# test automatique liee au fonctionnalites des comptes
 from rest_framework.test import APITestCase
 
 from .models import User
 
 
-class ProfileTests(APITestCase):
+class ProfileTests(APITestCase): #les tests de profils
     def setUp(self):
         self.u = User.objects.create_user(
             email="u@t.com", password="Passw0rd!x", role="participant",
