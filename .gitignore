@@ -25,3 +25,20 @@ mobile/*.iml
 # OS
 .DS_Store
 Thumbs.db
+
+
+
+# Environnements virtuels et archives
+.venv/
+backend/.venv/
+*.zip
+
+# Base de donnees locale et sauvegardes
+db.sqlite3
+*.sqlite3.bak
+
+# Rapports de tests et caches
+htmlcov/
+.coverage
+.pytest_cache/
+test-results/
