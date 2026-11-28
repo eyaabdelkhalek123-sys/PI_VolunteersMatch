@@ -1,3 +1,4 @@
+# configure kes route de l'app et leur fichier 
 from django.urls import path
 from rest_framework_simplejwt.views import TokenRefreshView
 from .views import (AssociationDetailView, AssociationListView,
