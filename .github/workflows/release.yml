@@ -1,0 +1,81 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v[0-9]+.[0-9]+.[0-9]+"
+
+env:
+  REGISTRY: ghcr.io
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      image: ${{ steps.vars.outputs.image }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Calculer le nom de l'image
+        id: vars
+        run: |
+          OWNER=$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
+          echo "image=ghcr.io/${OWNER}/volunteermatch" >> "$GITHUB_OUTPUT"
+
+      - name: Connexion a GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Construire et publier l'image (une seule fois)
+        uses: docker/build-push-action@v6
+        with:
+          context: ./backend
+          push: true
+          tags: ${{ steps.vars.outputs.image }}:${{ github.ref_name }}
+
+  deploy-test:
+    needs: publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
+    env:
+      IMAGE: ${{ needs.publish.outputs.image }}:${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Connexion a GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Tirer l'image publiee (aucun build)
+        run: docker pull "$IMAGE"
+
+      - name: Deployer en environnement de test
+        env:
+          APP_IMAGE: ${{ env.IMAGE }}
+          SECRET_KEY: ci-test-secret-key-not-a-real-secret
+          DB_NAME: volunteermatch
+          DB_USER: volunteermatch
+          DB_PASSWORD: ci-test-password
+        run: docker compose -f docker-compose.deploy.yml up -d
+
+      - name: Controle de sante apres deploiement
+        run: |
+          for i in $(seq 1 30); do
+            if curl -fsS http://localhost:8000/health; then
+              echo; echo "Deploiement OK : $IMAGE"; exit 0
+            fi
+            sleep 3
+          done
+          docker compose -f docker-compose.deploy.yml logs
+          echo "Controle de sante en echec"; exit 1
